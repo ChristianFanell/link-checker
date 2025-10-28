@@ -1,0 +1,85 @@
+syntax = "proto3";
+
+package link_checker_dto.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/ChristianFanell/link-checker/gen/go;dtos";
+
+
+message GeoResponse {
+  string ip = 1;
+  string country = 2;
+  string city = 3;
+  google.protobuf.Timestamp lookup_time = 4;
+}
+
+message IpAPIResponse {
+  string status = 1;
+  string country = 2;
+  string city = 3;
+  string message = 4;
+}
+
+message WhoisResponse {
+  string domain = 1;
+  string raw_text = 2;
+  google.protobuf.Timestamp lookup_time = 3;
+}
+
+message StatusResponse {
+  string url = 1;
+  int32 status_code = 2; 
+  string status = 3;     
+  bool is_alive = 4;
+  google.protobuf.Timestamp lookup_time = 5;
+}
+
+message CertDetails {
+  string subject = 1;
+  string issuer = 2;
+  google.protobuf.Timestamp not_before = 3; 
+  google.protobuf.Timestamp not_after = 4; 
+  repeated string sans = 5;                  
+}
+
+message TLSResponse {
+  string host = 1;
+  bool connects = 2;
+  string error_message = 3;
+  double expiry_days = 4; 
+  repeated CertDetails certificates = 5;
+  google.protobuf.Timestamp lookup_time = 6;
+}
+
+// --- The combined result ---
+message FullResult {
+  // Using 'optional' reflects the pointer/omitempty nature of the Go struct,
+  // allowing you to check if a response was included.
+  optional GeoResponse geo_response = 1;
+  optional WhoisResponse whois_response = 2;
+  optional StatusResponse status_response = 3;
+  optional TLSResponse tls_response = 4;
+}
+
+
+message ClientInfo {
+	string client_id = 1;
+	string client_version = 2;
+}
+
+message ThreatEntry {
+	string url = 1;
+}
+
+message ThreatInfo {
+	repeated string threat_types = 1;
+	repeated string platform_types = 2;
+	repeated string threat_entry_types = 3;
+	repeated ThreatEntry threat_entries = 4;
+}
+
+message SafeBrowsingRequest {
+	ClientInfo client = 1;
+	ThreatInfo threat_info = 2;
+}

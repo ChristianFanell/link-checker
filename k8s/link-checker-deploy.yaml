@@ -1,0 +1,320 @@
+# -----------------------------------------------------------------
+#  ConfigMap
+# -----------------------------------------------------------------
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: link-checker-config
+  namespace: default
+data:
+  NODE_ENV: "production"
+  
+  LINKDATA_BASE: "http://linkdata-service:8081"
+  PHISHER_BASE: "http://phisher-service:3001"
+  
+  DB_HOST: "db"  
+  DB_PORT: "5432"
+  DB_NAME: "linkchecker_db"
+  CACHE_TTL_MINUTES: "60"
+
+---
+# -----------------------------------------------------------------
+#  Secret: kör följande före deployment
+#    kubectl create secret generic link-checker-secret \
+#      --from-literal=SAFE_BROWSING_API_KEY="min hemliga nyckel \
+#      --from-literal=DB_USER="linkchecker" \
+#      --from-literal=DB_PASSWORD="some_secure_password"
+# -----------------------------------------------------------------
+
+---
+# -----------------------------------------------------------------
+#  Storage
+# -----------------------------------------------------------------
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-pvc 
+spec:
+  accessModes:
+    - ReadWriteOnce 
+  resources:
+    requests:
+      storage: 1Gi 
+
+---
+# -----------------------------------------------------------------
+#  Database: Service 
+# -----------------------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: db
+spec:
+  type: ClusterIP
+  ports:
+  - port: 5432 
+    targetPort: 5432 
+  selector:
+    app: postgres-db 
+
+---
+# -----------------------------------------------------------------
+#  Database
+# -----------------------------------------------------------------
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres-db-statefulset
+spec:
+  serviceName: "db" 
+  # Den här databasen är inte skalbar i nuläget.
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres-db 
+  template:
+    metadata:
+      labels:
+        app: postgres-db 
+    spec:
+      containers:
+      - name: postgres
+        image: postgres:16
+        ports:
+        - containerPort: 5432
+        env:
+        - name: POSTGRES_DB
+          valueFrom:
+            configMapKeyRef:
+              name: link-checker-config
+              key: DB_NAME
+        - name: POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: link-checker-secret
+              key: DB_USER
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: link-checker-secret
+              key: DB_PASSWORD
+        volumeMounts:
+        - name: postgres-storage
+          mountPath: /var/lib/postgresql/data
+        readinessProbe:
+          exec:
+            command:
+            - "sh"
+            - "-c"
+            - "pg_isready -h localhost -U ${POSTGRES_USER} -d ${POSTGRES_DB}"
+          initialDelaySeconds: 10
+          periodSeconds: 10
+
+  volumeClaimTemplates:
+  - metadata:
+      name: postgres-storage 
+    spec:
+      accessModes: [ "ReadWriteOnce" ]
+      resources:
+        requests:
+          storage: 1Gi 
+
+---
+# -----------------------------------------------------------------
+#  database-service: Deployment 
+# -----------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: database-service-deployment
+  labels:
+    app: database-service
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: database-service
+  template:
+    metadata:
+      labels:
+        app: database-service
+    spec:
+      containers:
+      - name: database-service
+        image: chfn18/database-service:v1.0.0
+        ports:
+        - containerPort: 4001
+        env:
+
+
+        - name: DB_HOST
+          valueFrom:
+            configMapKeyRef:
+              name: link-checker-config
+              key: DB_HOST
+        - name: DB_PORT
+          valueFrom:
+            configMapKeyRef:
+              name: link-checker-config
+              key: DB_PORT
+        - name: DB_NAME
+          valueFrom:
+            configMapKeyRef:
+              name: link-checker-config
+              key: DB_NAME
+        - name: DB_USER
+          valueFrom:
+            secretKeyRef:
+              name: link-checker-secret
+              key: DB_USER
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: link-checker-secret
+              key: DB_PASSWORD
+        - name: DATABASE_URL
+          value: "postgres://$(DB_USER):$(DB_PASSWORD)@$(DB_HOST):$(DB_PORT)/$(DB_NAME)?sslmode=disable"
+---
+# -----------------------------------------------------------------
+#  database-service: Service 
+# -----------------------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: database-service
+spec:
+  type: ClusterIP
+  ports:
+  - port: 4001
+    targetPort: 4001
+  selector:
+    app: database-service
+
+---
+# -----------------------------------------------------------------
+#  linkdata-service: Deployment & Service
+# -----------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: linkdata-service-deployment
+  labels:
+    app: linkdata-service
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: linkdata-service
+  template:
+    metadata:
+      labels:
+        app: linkdata-service
+    spec:
+      containers:
+      - name: linkdata-service
+        image: chfn18/linkdata-service:v1.0.0
+        ports:
+        - containerPort: 8081
+        envFrom:
+        - configMapRef:
+            name: link-checker-config
+        - secretRef:
+            name: link-checker-secret
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: linkdata-service 
+spec:
+  type: ClusterIP
+  ports:
+  - port: 8081
+    targetPort: 8081
+  selector:
+    app: linkdata-service
+
+---
+# -----------------------------------------------------------------
+#  phisher-service: Deployment & Service
+# -----------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: phisher-service-deployment
+  labels:
+    app: phisher-service
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: phisher-service
+  template:
+    metadata:
+      labels:
+        app: phisher-service
+    spec:
+      containers:
+      - name: phisher-service
+        image: chfn18/phisher-service:v1.0.0
+        ports:
+        - containerPort: 3001
+        envFrom:
+        - configMapRef:
+            name: link-checker-config
+        - secretRef:
+            name: link-checker-secret
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: phisher-service
+spec:
+  type: ClusterIP
+  ports:
+  - port: 3001
+    targetPort: 3001
+  selector:
+    app: phisher-service
+
+---
+# -----------------------------------------------------------------
+#  api-gateway: Deployment & Service
+# -----------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-gateway-deployment
+  labels:
+    app: api-gateway
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: api-gateway
+  template:
+    metadata:
+      labels:
+        app: api-gateway
+    spec:
+      containers:
+      - name: api-gateway
+        image: chfn18/api-gateway:v1.0.0
+        ports:
+        - containerPort: 8080
+        envFrom:
+        - configMapRef:
+            name: link-checker-config
+        - secretRef:
+            name: link-checker-secret
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-gateway
+spec:
+  type: LoadBalancer
+  ports:
+  - port: 80
+    targetPort: 8080
+  selector:
+    app: api-gateway
